@@ -2,6 +2,10 @@
 pipeline {
     agent any
 
+    options {
+        skipDefaultCheckout(true)
+    }
+
     stages {
         stage('Checkout') {
             steps {
@@ -14,16 +18,27 @@ pipeline {
             steps {
                 echo 'Checking Evolving Ltd application'
 
-                sh '''
-                    test -f index.html
-                    grep -q "Evolving Ltd" index.html
+                bat '''
+                    if not exist index.html (
+                        echo ERROR: index.html not found
+                        exit /b 1
+                    )
+
+                    findstr /C:"Evolving Ltd" index.html >nul
+
+                    if errorlevel 1 (
+                        echo ERROR: Evolving Ltd text not found
+                        exit /b 1
+                    )
+
+                    echo HTML validation completed successfully
                 '''
             }
         }
 
         stage('Build Confirmation') {
             steps {
-                echo 'HTML validation completed successfully'
+                echo 'Build completed successfully'
             }
         }
     }
