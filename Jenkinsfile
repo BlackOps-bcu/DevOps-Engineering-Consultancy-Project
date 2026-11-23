@@ -14,6 +14,13 @@ pipeline {
             }
         }
 
+        stage('Install Dependencies') {
+            steps {
+                echo 'Installing HTMLHint dependencies'
+                bat 'npm ci'
+            }
+        }
+
         stage('Validate HTML') {
             steps {
                 echo 'Checking Evolving Ltd application'
@@ -31,8 +38,15 @@ pipeline {
                         exit /b 1
                     )
 
-                    echo HTML validation completed successfully
+                    echo Required application content found
                 '''
+            }
+        }
+
+        stage('HTML Quality Check') {
+            steps {
+                echo 'Running HTMLHint quality checks'
+                bat 'npx htmlhint index.html'
             }
         }
 
@@ -45,11 +59,11 @@ pipeline {
 
     post {
         success {
-            echo 'SUCCESS: Pipeline completed'
+            echo 'SUCCESS: All pipeline checks passed'
         }
 
         failure {
-            echo 'FAILURE: Pipeline failed'
+            echo 'FAILURE: One or more pipeline checks failed'
         }
     }
 }
