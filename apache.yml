@@ -1,0 +1,33 @@
+---
+- name: Configure Apache for Evolving Ltd
+  hosts: managed
+  become: true
+
+  tasks:
+    - name: Install Apache
+      ansible.builtin.apt:
+        name: apache2
+        state: present
+        update_cache: true
+
+    - name: Start and enable Apache
+      ansible.builtin.service:
+        name: apache2
+        state: started
+        enabled: true
+
+    - name: Deploy Evolving Ltd web page
+      ansible.builtin.copy:
+        dest: /var/www/html/index.html
+        content: |
+          <!DOCTYPE html>
+          <html>
+          <head>
+              <title>Evolving Ltd</title>
+          </head>
+          <body>
+              <h1>Welcome to Evolving Ltd</h1>
+              <p>Deployed automatically using Ansible.</p>
+          </body>
+          </html>
+        mode: '0644'
