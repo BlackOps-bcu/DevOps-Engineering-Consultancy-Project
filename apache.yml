@@ -16,18 +16,8 @@
         state: started
         enabled: true
 
-    - name: Deploy Evolving Ltd web page
-      ansible.builtin.copy:
-        dest: /var/www/html/index.html
-        content: |
-          <!DOCTYPE html>
-          <html>
-          <head>
-              <title>Evolving Ltd</title>
-          </head>
-          <body>
-              <h1>Welcome to Evolving Ltd</h1>
-              <p>Deployed automatically using Ansible.</p>
-          </body>
-          </html>
-        mode: '0644'
+    - - name: Deploy Evolving Ltd web page
+  ansible.builtin.copy:
+    src: index.html
+    dest: /var/www/html/index.html
+    mode: '0644'
