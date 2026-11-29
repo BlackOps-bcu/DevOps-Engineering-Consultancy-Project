@@ -10,26 +10,8 @@ pipeline {
 
         stage('Checkout') {
             steps {
-                echo 'Retrieving source code from GitHub'
+                echo 'Retrieving source code'
                 checkout scm
-            }
-        }
-
-        stage('Test Ubuntu SSH Connection') {
-            steps {
-                echo 'Connecting Jenkins to Ubuntu WSL'
-
-                withCredentials([
-                    sshUserPrivateKey(
-                        credentialsId: 'ubuntu-ansible-ssh',
-                        keyFileVariable: 'SSH_KEY',
-                        usernameVariable: 'SSH_USER'
-                    )
-                ]) {
-                    bat '''
-                        "C:\\Windows\\System32\\OpenSSH\\ssh.exe" -i "%SSH_KEY%" -o StrictHostKeyChecking=accept-new %SSH_USER%@127.0.0.1 "ansible --version"
-                    '''
-                }
             }
         }
 
@@ -74,6 +56,20 @@ pipeline {
                 echo 'Checking Docker access from Jenkins'
 
                 bat '"C:/Users/Lenovo/AppData/Local/Programs/DockerDesktop/resources/bin/docker.exe" version'
+            }
+        }
+
+        stage('Ansible Environment Check') {
+            steps {
+                echo 'Checking Ansible access through WSL'
+
+                bat '''
+                    wsl.exe -d Ubuntu -- whoami
+                    if errorlevel 1 exit /b 1
+
+                    wsl.exe -d Ubuntu -- ansible --version
+                    if errorlevel 1 exit /b 1
+                '''
             }
         }
 
