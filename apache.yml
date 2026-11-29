@@ -1,11 +1,11 @@
----
-- 
+
 ---
 - name: Configure Apache for Evolving Ltd
   hosts: managed
   become: true
 
   tasks:
+
     - name: Install Apache
       ansible.builtin.apt:
         name: apache2
