@@ -43,17 +43,23 @@ pipeline {
             }
         }
 
-        stage('HTML Quality Check') {
-            steps {
-                echo 'Running HTMLHint quality checks'
-                bat 'npx htmlhint index.html'
-            }
+stage('HTML Quality Check') {
+        steps {
+            echo 'Running HTMLHint quality checks'
+            bat 'npx htmlhint index.html'
         }
+    }
 
-        stage('Build Confirmation') {
-            steps {
-                echo 'Build completed successfully'
-            }
+    stage('Docker Verification') {
+        steps {
+            echo 'Checking Docker access from Jenkins'
+            bat '"C:/Users/Lenovo/AppData/Local/Programs/DockerDesktop/resources/bin/docker.exe" version'
+        }
+    }
+
+    stage('Build Confirmation') {
+        steps {
+            echo 'Build completed successfully'
         }
     }
 
