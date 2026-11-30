@@ -1,3 +1,4 @@
+
 pipeline {
     agent any
 
@@ -78,6 +79,23 @@ pipeline {
             }
         }
 
+        stage('Service Monitoring') {
+            steps {
+                echo 'Checking Apache service availability'
+
+                bat '''
+                    wsl.exe -d Ubuntu -- bash -lc "systemctl is-active --quiet apache2 && curl -fsS http://127.0.0.1 > /dev/null"
+
+                    if errorlevel 1 (
+                        echo ALERT: Apache service is unavailable!
+                        exit /b 1
+                    )
+
+                    echo MONITORING: Apache service is healthy.
+                '''
+            }
+        }
+
         stage('Ansible Deployment') {
             steps {
                 echo 'Deploying Evolving Ltd website using Ansible'
@@ -104,9 +122,11 @@ pipeline {
 
         stage('Deployment Verification') {
             steps {
-                echo 'Verifying the Apache service and deployed website'
+                echo 'Verifying Apache and the deployed website'
+
                 bat '''
                     wsl.exe -d Ubuntu -- bash -lc "systemctl is-active --quiet apache2 && curl -fsS http://127.0.0.1 | grep -q 'Evolving Ltd'"
+
                     if errorlevel 1 (
                         echo ERROR: Deployment verification failed
                         exit /b 1
@@ -139,4 +159,3 @@ pipeline {
         }
     }
 }
-
