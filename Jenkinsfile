@@ -8,6 +8,10 @@ pipeline {
         timeout(time: 20, unit: 'MINUTES')
     }
 
+    environment {
+        APACHE_WAS_DOWN = 'false'
+    }
+
     stages {
 
         stage('Checkout') {
@@ -34,6 +38,7 @@ pipeline {
                     )
 
                     findstr /i /c:"Evolving Ltd" index.html
+
                     if errorlevel 1 (
                         echo ERROR: Expected Evolving Ltd content was not found
                         exit /b 1
@@ -54,6 +59,7 @@ pipeline {
                 echo 'Checking Docker availability'
                 bat '''
                     "C:\\Users\\Lenovo\\AppData\\Local\\Programs\\DockerDesktop\\resources\\bin\\docker.exe" version
+
                     if errorlevel 1 exit /b 1
                 '''
             }
@@ -64,6 +70,7 @@ pipeline {
                 echo 'Checking Ansible in Ubuntu WSL'
                 bat '''
                     wsl.exe -d Ubuntu -- bash -lc "whoami && ansible --version"
+
                     if errorlevel 1 exit /b 1
                 '''
             }
@@ -74,6 +81,7 @@ pipeline {
                 echo 'Checking Ansible playbook syntax'
                 bat '''
                     wsl.exe -d Ubuntu -- bash -lc "cd /mnt/c/ProgramData/Jenkins/.jenkins/workspace/Evolving-Ltd-CI-Pipeline && ansible-playbook -i inventory.ini apache.yml --syntax-check"
+
                     if errorlevel 1 exit /b 1
                 '''
             }
@@ -83,22 +91,29 @@ pipeline {
             steps {
                 echo 'Checking Apache service availability'
 
-                bat '''
-                    wsl.exe -d Ubuntu -- bash -lc "systemctl is-active --quiet apache2 && curl -fsS http://127.0.0.1 > /dev/null"
-
-                    if errorlevel 1 (
-                        echo ALERT: Apache service is unavailable!
-                        exit /b 1
+                script {
+                    def monitorStatus = bat(
+                        returnStatus: true,
+                        script: '''
+                            wsl.exe -d Ubuntu -- bash -lc "systemctl is-active --quiet apache2 && curl -fsS http://127.0.0.1 > /dev/null"
+                        '''
                     )
 
-                    echo MONITORING: Apache service is healthy.
-                '''
+                    if (monitorStatus != 0) {
+                        env.APACHE_WAS_DOWN = 'true'
+
+                        echo 'ALERT: Apache service is unavailable!'
+                        echo 'Recovery will be attempted using Ansible.'
+                    } else {
+                        echo 'MONITORING: Apache service is healthy.'
+                    }
+                }
             }
         }
 
-        stage('Ansible Deployment') {
+        stage('Ansible Deployment and Recovery') {
             steps {
-                echo 'Deploying Evolving Ltd website using Ansible'
+                echo 'Deploying website and recovering Apache using Ansible'
 
                 withCredentials([
                     string(
@@ -112,7 +127,7 @@ pipeline {
                         wsl.exe -d Ubuntu -- bash -lc "cd /mnt/c/ProgramData/Jenkins/.jenkins/workspace/Evolving-Ltd-CI-Pipeline && ansible-playbook -i inventory.ini apache.yml --become --become-password-file=/home/lenovo/.ansible-become-pass.sh"
 
                         if errorlevel 1 (
-                            echo ERROR: Ansible deployment failed
+                            echo ERROR: Ansible deployment or recovery failed
                             exit /b 1
                         )
                     '''
@@ -122,18 +137,30 @@ pipeline {
 
         stage('Deployment Verification') {
             steps {
-                echo 'Verifying Apache and the deployed website'
+                echo 'Verifying Apache service and website availability'
 
                 bat '''
                     wsl.exe -d Ubuntu -- bash -lc "systemctl is-active --quiet apache2 && curl -fsS http://127.0.0.1 | grep -q 'Evolving Ltd'"
 
                     if errorlevel 1 (
-                        echo ERROR: Deployment verification failed
+                        echo ERROR: Website recovery or deployment verification failed
                         exit /b 1
                     )
 
-                    echo Deployment verification successful
+                    echo SUCCESS: Apache is running and the website is responding.
                 '''
+            }
+        }
+
+        stage('Recovery Result') {
+            steps {
+                script {
+                    if (env.APACHE_WAS_DOWN == 'true') {
+                        echo 'RECOVERY SUCCESSFUL: Jenkins detected an Apache outage and Ansible restored the service.'
+                    } else {
+                        echo 'SERVICE HEALTHY: No Apache recovery was required.'
+                    }
+                }
             }
         }
 
@@ -147,7 +174,7 @@ pipeline {
 
     post {
         success {
-            echo 'SUCCESS: All pipeline stages passed.'
+            echo 'SUCCESS: Pipeline completed and website availability was verified.'
         }
 
         failure {
