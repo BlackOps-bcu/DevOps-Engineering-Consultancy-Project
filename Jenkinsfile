@@ -8,10 +8,6 @@ pipeline {
         timeout(time: 20, unit: 'MINUTES')
     }
 
-    environment {
-        APACHE_WAS_DOWN = 'false'
-    }
-
     stages {
 
         stage('Checkout') {
@@ -92,6 +88,11 @@ pipeline {
                 echo 'Checking Apache service availability'
 
                 script {
+                    writeFile(
+                        file: 'apache-recovery-status.txt',
+                        text: 'not-required'
+                    )
+
                     def monitorStatus = bat(
                         returnStatus: true,
                         script: '''
@@ -100,7 +101,10 @@ pipeline {
                     )
 
                     if (monitorStatus != 0) {
-                        env.APACHE_WAS_DOWN = 'true'
+                        writeFile(
+                            file: 'apache-recovery-status.txt',
+                            text: 'recovery-required'
+                        )
 
                         echo 'ALERT: Apache service is unavailable!'
                         echo 'Recovery will be attempted using Ansible.'
@@ -155,7 +159,11 @@ pipeline {
         stage('Recovery Result') {
             steps {
                 script {
-                    if (env.APACHE_WAS_DOWN == 'true') {
+                    def recoveryStatus = readFile(
+                        file: 'apache-recovery-status.txt'
+                    ).trim()
+
+                    if (recoveryStatus == 'recovery-required') {
                         echo 'RECOVERY SUCCESSFUL: Jenkins detected an Apache outage and Ansible restored the service.'
                     } else {
                         echo 'SERVICE HEALTHY: No Apache recovery was required.'
