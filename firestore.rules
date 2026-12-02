@@ -1,0 +1,78 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function role() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+    function admin() { return signedIn() && role() == 'admin'; }
+    function agent() { return signedIn() && role() == 'agent'; }
+    function staff() { return admin() || agent(); }
+    function validStatus() { return request.resource.data.status in ['Open', 'In Progress', 'Resolved']; }
+    function validPriority() { return request.resource.data.priority in ['Low', 'Normal', 'High']; }
+    function validAgent() {
+      return request.resource.data.assignedTo == '' ||
+        get(/databases/$(database)/documents/users/$(request.resource.data.assignedTo)).data.role == 'agent';
+    }
+
+    match /users/{uid} {
+      // New users can register only as customers.
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasAll(['name', 'email', 'role'])
+        && request.resource.data.keys().hasOnly(['name', 'email', 'role'])
+        && request.resource.data.role == 'customer'
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.name is string
+        && request.resource.data.name.size() >= 2
+        && request.resource.data.name.size() <= 80;
+      allow read: if signedIn() && (request.auth.uid == uid || admin());
+      // Only an admin may change another user's role.
+      allow update: if admin() && uid != request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role'])
+        && request.resource.data.role in ['customer', 'agent', 'admin'];
+      allow delete: if false;
+    }
+
+    match /tickets/{ticketId} {
+      allow create: if signedIn() && role() == 'customer'
+        && request.resource.data.keys().hasAll([
+          'ownerId', 'customerEmail', 'subject', 'details', 'priority',
+          'status', 'assignedTo', 'reply', 'createdAt'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'ownerId', 'customerEmail', 'subject', 'details', 'priority',
+          'status', 'assignedTo', 'reply', 'createdAt'
+        ])
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.customerEmail == request.auth.token.email
+        && request.resource.data.subject is string
+        && request.resource.data.subject.size() >= 3
+        && request.resource.data.subject.size() <= 100
+        && request.resource.data.details is string
+        && request.resource.data.details.size() >= 10
+        && request.resource.data.details.size() <= 1500
+        && validPriority()
+        && request.resource.data.status == 'Open'
+        && request.resource.data.assignedTo == ''
+        && request.resource.data.reply == ''
+        && request.resource.data.createdAt == request.time;
+      // Customers only see their own tickets; staff see the queue.
+      allow read: if staff() || (signedIn() && resource.data.ownerId == request.auth.uid);
+      // An admin can assign tickets, reply and change status or priority.
+      // An agent can edit the assigned ticket's status and reply only.
+      allow update: if validStatus() && validPriority()
+        && request.resource.data.reply is string
+        && request.resource.data.reply.size() <= 1000
+        && (
+          (admin()
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['status', 'priority', 'assignedTo', 'reply'])
+            && validAgent())
+          || (agent() && resource.data.assignedTo == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['status', 'reply']))
+        );
+      allow delete: if false;
+    }
+  }
+}
