@@ -24,6 +24,13 @@ pipeline {
             }
         }
 
+        stage('Security Audit') {
+            steps {
+                echo 'Checking project dependencies for security vulnerabilities'
+                bat 'npm audit --audit-level=high'
+            }
+        }
+
         stage('Validate HTML') {
             steps {
                 echo 'Checking the HTML file'
