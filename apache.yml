@@ -18,8 +18,9 @@
         state: started
         enabled: true
 
-    - name: Deploy Evolving Ltd web page
+    - name: Deploy React website
       ansible.builtin.copy:
-        src: index.html
-        dest: /var/www/html/index.html
+        src: "{{ playbook_dir }}/frontend/dist/"
+        dest: /var/www/html/
         mode: '0644'
+        directory_mode: '0755'

@@ -1,4 +1,3 @@
-
 pipeline {
     agent any
 
@@ -6,167 +5,164 @@ pipeline {
         timestamps()
         disableConcurrentBuilds()
         timeout(time: 20, unit: 'MINUTES')
+        skipDefaultCheckout(true)
+    }
+
+    // Deployment is OFF unless explicitly enabled in a main-branch job.
+    parameters {
+        booleanParam(name: 'ENABLE_APACHE_DEPLOY', defaultValue: false,
+                     description: 'Deploy only from the approved main branch')
     }
 
     stages {
-
         stage('Checkout') {
             steps {
-                echo 'Checking out the Evolving Ltd project'
-                checkout scm
+                script {
+                    def details = checkout scm
+                    def branch = (env.BRANCH_NAME ?: details.GIT_BRANCH ?: env.GIT_BRANCH ?: '')
+                    env.CHECKED_BRANCH = branch.replaceFirst(/^origin\//, '').replaceFirst(/^refs\/heads\//, '')
+                    if (!env.CHECKED_BRANCH) {
+                        error 'Cannot identify checked-out branch. Deployment is blocked.'
+                    }
+                    echo "Building branch: ${env.CHECKED_BRANCH}"
+
+                    // Jenkins runs on Windows; Ansible runs in Ubuntu WSL.
+                    def drive = env.WORKSPACE.substring(0, 1).toLowerCase()
+                    env.WSL_WORKSPACE = "/mnt/${drive}${env.WORKSPACE.substring(2).replace('\\', '/')}"
+                }
             }
         }
 
-        stage('Install Dependencies') {
+        stage('Install React Dependencies') {
             steps {
-                echo 'Installing project dependencies'
-                bat 'npm ci'
+                bat 'npm --prefix frontend ci'
             }
         }
 
-        stage('Validate HTML') {
+        stage('Run React Tests') {
             steps {
-                echo 'Checking the HTML file'
+                bat 'npm --prefix frontend run test'
+            }
+        }
+
+        stage('Check Firebase Config for Deployment') {
+            when {
+                expression { env.CHECKED_BRANCH == 'main' && params.ENABLE_APACHE_DEPLOY }
+            }
+            steps {
+                // Vite needs public Firebase web settings at BUILD time.
                 bat '''
-                    if not exist index.html (
-                        echo ERROR: index.html was not found
-                        exit /b 1
-                    )
-
-                    findstr /i /c:"Evolving Ltd" index.html
-
-                    if errorlevel 1 (
-                        echo ERROR: Expected Evolving Ltd content was not found
-                        exit /b 1
-                    )
+                    if "%VITE_FIREBASE_API_KEY%"=="" exit /b 1
+                    if "%VITE_FIREBASE_AUTH_DOMAIN%"=="" exit /b 1
+                    if "%VITE_FIREBASE_PROJECT_ID%"=="" exit /b 1
+                    if "%VITE_FIREBASE_APP_ID%"=="" exit /b 1
                 '''
             }
         }
 
-        stage('HTML Quality Check') {
+        stage('Build React Website') {
             steps {
-                echo 'Running HTMLHint'
-                bat 'npx htmlhint index.html'
+                bat 'npm --prefix frontend run build'
+            }
+        }
+
+        stage('Verify React Build') {
+            steps {
+                bat 'if not exist frontend\\dist\\index.html exit /b 1'
             }
         }
 
         stage('Docker Verification') {
+            when {
+                expression { env.CHECKED_BRANCH == 'main' && params.ENABLE_APACHE_DEPLOY }
+            }
             steps {
-                echo 'Checking Docker availability'
-                bat '''
-                    "C:\\Users\\Lenovo\\AppData\\Local\\Programs\\DockerDesktop\\resources\\bin\\docker.exe" version
-
-                    if errorlevel 1 exit /b 1
-                '''
+                bat 'docker version'
             }
         }
 
         stage('Ansible Environment Check') {
+            when {
+                expression { env.CHECKED_BRANCH == 'main' && params.ENABLE_APACHE_DEPLOY }
+            }
             steps {
-                echo 'Checking Ansible in Ubuntu WSL'
-                bat '''
-                    wsl.exe -d Ubuntu -- bash -lc "whoami && ansible --version"
-
-                    if errorlevel 1 exit /b 1
-                '''
+                bat 'wsl.exe -d Ubuntu -- bash -lc "whoami && ansible --version"'
             }
         }
 
         stage('Ansible Syntax Check') {
+            when {
+                expression { env.CHECKED_BRANCH == 'main' && params.ENABLE_APACHE_DEPLOY }
+            }
             steps {
-                echo 'Checking Ansible playbook syntax'
-                bat '''
-                    wsl.exe -d Ubuntu -- bash -lc "cd /mnt/c/ProgramData/Jenkins/.jenkins/workspace/Evolving-Ltd-CI-Pipeline && ansible-playbook -i inventory.ini apache.yml --syntax-check"
-
-                    if errorlevel 1 exit /b 1
-                '''
+                bat """wsl.exe -d Ubuntu -- bash -lc "cd '${env.WSL_WORKSPACE}' && ansible-playbook -i inventory.ini apache.yml --syntax-check"""
             }
         }
 
         stage('Service Monitoring') {
+            when {
+                expression { env.CHECKED_BRANCH == 'main' && params.ENABLE_APACHE_DEPLOY }
+            }
             steps {
-                echo 'Checking Apache service availability'
-
                 script {
-                    writeFile(
-                        file: 'apache-recovery-status.txt',
-                        text: 'not-required'
-                    )
-
-                    def monitorStatus = bat(
-                        returnStatus: true,
-                        script: '''
-                            wsl.exe -d Ubuntu -- bash -lc "systemctl is-active --quiet apache2 && curl -fsS http://127.0.0.1 > /dev/null"
-                        '''
-                    )
-
-                    if (monitorStatus != 0) {
-                        writeFile(
-                            file: 'apache-recovery-status.txt',
-                            text: 'recovery-required'
-                        )
-
-                        echo 'ALERT: Apache service is unavailable!'
-                        echo 'Recovery will be attempted using Ansible.'
+                    writeFile file: 'apache-recovery-status.txt', text: 'not-required'
+                    def status = bat(returnStatus: true,
+                        script: 'wsl.exe -d Ubuntu -- bash -lc "systemctl is-active --quiet apache2 && curl -fsS http://127.0.0.1/ > /dev/null"')
+                    if (status != 0) {
+                        writeFile file: 'apache-recovery-status.txt', text: 'recovery-required'
+                        echo 'ALERT: Apache is unavailable. Ansible will attempt recovery.'
                     } else {
-                        echo 'MONITORING: Apache service is healthy.'
+                        echo 'MONITORING: Apache is healthy.'
                     }
                 }
             }
         }
 
         stage('Ansible Deployment and Recovery') {
+            when {
+                expression { env.CHECKED_BRANCH == 'main' && params.ENABLE_APACHE_DEPLOY }
+            }
             steps {
-                echo 'Deploying website and recovering Apache using Ansible'
-
+                // Script prints the secret only when Ansible invokes it. The
+                // password itself is never written into the repository.
+                writeFile file: 'ansible-password-helper.sh',
+                    text: '#!/bin/sh\nprintf "%s\\n" "$ANSIBLE_BECOME_PASSWORD"\n'
                 withCredentials([
-                    string(
-                        credentialsId: 'ansible-sudo-password',
-                        variable: 'ANSIBLE_BECOME_PASSWORD'
-                    )
+                    string(credentialsId: 'ansible-sudo-password',
+                           variable: 'ANSIBLE_BECOME_PASSWORD')
                 ]) {
-                    bat '''
+                    bat """
                         set "WSLENV=ANSIBLE_BECOME_PASSWORD/u"
-
-                        wsl.exe -d Ubuntu -- bash -lc "cd /mnt/c/ProgramData/Jenkins/.jenkins/workspace/Evolving-Ltd-CI-Pipeline && ansible-playbook -i inventory.ini apache.yml --become --become-password-file=/home/lenovo/.ansible-become-pass.sh"
-
-                        if errorlevel 1 (
-                            echo ERROR: Ansible deployment or recovery failed
-                            exit /b 1
-                        )
-                    '''
+                        wsl.exe -d Ubuntu -- bash -lc "cd '${env.WSL_WORKSPACE}' && chmod 700 ansible-password-helper.sh && ansible-playbook -i inventory.ini apache.yml --become --become-password-file=./ansible-password-helper.sh"
+                        if errorlevel 1 exit /b 1
+                    """
                 }
             }
         }
 
         stage('Deployment Verification') {
+            when {
+                expression { env.CHECKED_BRANCH == 'main' && params.ENABLE_APACHE_DEPLOY }
+            }
             steps {
-                echo 'Verifying Apache service and website availability'
-
                 bat '''
-                    wsl.exe -d Ubuntu -- bash -lc "systemctl is-active --quiet apache2 && curl -fsS http://127.0.0.1 | grep -q 'Evolving Ltd'"
-
-                    if errorlevel 1 (
-                        echo ERROR: Website recovery or deployment verification failed
-                        exit /b 1
-                    )
-
-                    echo SUCCESS: Apache is running and the website is responding.
+                    wsl.exe -d Ubuntu -- bash -lc "systemctl is-active --quiet apache2 && curl -fsS http://127.0.0.1/ | grep -qi 'Evolving Ltd'"
+                    if errorlevel 1 exit /b 1
                 '''
             }
         }
 
         stage('Recovery Result') {
+            when {
+                expression { env.CHECKED_BRANCH == 'main' && params.ENABLE_APACHE_DEPLOY }
+            }
             steps {
                 script {
-                    def recoveryStatus = readFile(
-                        file: 'apache-recovery-status.txt'
-                    ).trim()
-
-                    if (recoveryStatus == 'recovery-required') {
-                        echo 'RECOVERY SUCCESSFUL: Jenkins detected an Apache outage and Ansible restored the service.'
+                    def status = readFile(file: 'apache-recovery-status.txt').trim()
+                    if (status == 'recovery-required') {
+                        echo 'Recovery was required; deployment and availability verification succeeded.'
                     } else {
-                        echo 'SERVICE HEALTHY: No Apache recovery was required.'
+                        echo 'Apache was healthy before deployment.'
                     }
                 }
             }
@@ -174,23 +170,15 @@ pipeline {
 
         stage('Build Confirmation') {
             steps {
-                echo 'All pipeline stages completed successfully'
-                echo 'Evolving Ltd deployment pipeline completed.'
+                echo "Build completed for ${env.CHECKED_BRANCH}."
+                echo 'Tests and React build passed.'
             }
         }
     }
 
     post {
-        success {
-            echo 'SUCCESS: Pipeline completed and website availability was verified.'
-        }
-
-        failure {
-            echo 'FAILURE: A pipeline stage failed. Check the Jenkins console output.'
-        }
-
-        always {
-            echo 'Pipeline execution finished.'
-        }
+        success { echo 'SUCCESS: Configured pipeline stages completed.' }
+        failure { echo 'FAILURE: Check Jenkins console output.' }
+        always { echo 'Pipeline execution finished.' }
     }
 }
